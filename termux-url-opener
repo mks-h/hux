@@ -1,0 +1,75 @@
+#!/data/data/com.termux/files/usr/bin/env python3
+
+import os
+import sys
+import errno
+import logging
+from collections import namedtuple
+from urllib.parse import urlparse
+import configparser
+import subprocess
+import shlex
+
+logger = logging.getLogger(__name__)
+
+PREFIX = os.environ.get("PREFIX") or "/data/data/com.termux/files/usr"
+HOME = os.environ.get("HOME") or sys.exit(errno.EINVAL)
+_URL = sys.argv[1] if len(sys.argv) > 1 else sys.exit(errno.EINVAL)
+URL = namedtuple("HuxURL", ["full", "parts"])
+URL.full = _URL
+URL.parts = urlparse(_URL)
+
+config_dir = PREFIX + "/etc/hux"
+hooks_dir = config_dir + "/hooks"
+
+class HookEntry:
+    conf = configparser.ConfigParser(
+        interpolation=configparser.ExtendedInterpolation(),
+        defaults={
+            "PREFIX": PREFIX,
+            "HOME": HOME
+        })
+
+    def __init__(self, file):
+        self.entryname = file.name
+
+        self.conf.read(file)
+        self.hostname = self.conf["Match"]["Hostname"]
+        self.exec = self.conf["Hook"]["Exec"]
+
+    def match(self):
+        logger.debug("Matching:%s", self.entryname)
+        return self.hostname == URL.parts.hostname
+
+    def execute(self):
+        if bool(self.exec):
+            logger.debug("Executing:%s", self.entryname)
+            subprocess.run(shlex.split(self.exec) + [URL.full])
+        else:
+            logger.debug("Nothing to execute, skipping:%s", self.entryname)
+
+def process_config_dir(dir):
+    for entry in dir:
+        if (not entry.name.startswith(".")
+                and entry.name.endswith(".ini")
+                and entry.is_file()):
+            try:
+                hook = HookEntry(entry)
+                if hook.match():
+                    logger.debug("Matched hostname, executing:%s", hook.entryname)
+                    hook.execute()
+            except KeyError as err:
+                logger.warning("Wrong format, skipping:%s:%s", entry.name, err)
+            except ValueError as err:
+                logger.error("Wrong value, skipping:%s:%s", entry.name, err)
+            except Exception as err:
+                logger.error("Error executing:%s:%s", entry.name, err)
+
+def main():
+    logging.basicConfig(level=logging.DEBUG)
+
+    with os.scandir(hooks_dir) as dir:
+        process_config_dir(dir)
+
+if __name__ == "__main__":
+    main()
