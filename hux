@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+
+import os
+import sys
+import errno
+import logging
+from argparse import ArgumentParser
+from collections import namedtuple
+from urllib.parse import urlparse
+import configparser
+import subprocess
+import shlex
+
+parser = ArgumentParser(prog="hux",
+                        description="A multiplexer for Termux Intents and Hooks")
+parser.add_argument("-v", "--verbose", action="store_true")
+
+logger = logging.getLogger(__name__)
+
+PREFIX = os.environ.get("PREFIX") or "/data/data/com.termux/files/usr"
+HOME = os.environ.get("HOME") or sys.exit(errno.EINVAL)
+
+config_dir = PREFIX + "/etc/hux"
+hooks_dir = config_dir + "/hooks"
+
+class HookEntry:
+    def __init__(self, file):
+        self.entryname = file.name
+        self.conf = configparser.ConfigParser(
+            interpolation=configparser.ExtendedInterpolation(),
+            defaults={
+                "PREFIX": PREFIX,
+                "HOME": HOME
+            })
+
+        self.conf.read(file)
+        self.hostname = self.conf["Match"]["Hostname"]
+        self.exec = self.conf["Hook"]["Exec"]
+
+    def match(self, url):
+        logger.debug("Matching:%s:%s:%s", self.entryname, self.hostname, url.parts.hostname)
+        return self.hostname == url.parts.hostname
+
+    def execute(self, url):
+        if bool(self.exec):
+            logger.debug("Executing:%s:%s", self.entryname, self.exec)
+            subprocess.run(shlex.split(self.exec) + [url.full])
+        else:
+            logger.debug("Nothing to execute, skipping:%s", self.entryname)
+
+def exec_entry(entry, url):
+    try:
+        hook = HookEntry(entry)
+        if hook.match(url):
+            logger.debug("Matched hostname, executing:%s", hook.entryname)
+            hook.execute(url)
+    except KeyError as err:
+        logger.warning("Wrong format, skipping:%s:%s", entry.name, err)
+    except ValueError as err:
+        logger.error("Wrong value, skipping:%s:%s", entry.name, err)
+    except Exception as err:
+        logger.error("Error executing:%s:%s", entry.name, err)
+
+def config_entries(dir):
+    return filter(lambda v: not v.name.startswith(".")
+                        and v.name.endswith(".ini")
+                        and v.is_file(), dir)
+
+def termux_url_opener(_url):
+    url = namedtuple("HuxURL", ["full", "parts"])
+    url.full = _url
+    url.parts = urlparse(_url)
+
+    with os.scandir(hooks_dir) as dir:
+        for entry in config_entries(dir):
+            exec_entry(entry, url)
+
+def hux():
+    subparsers = parser.add_subparsers(help="subcommand help", required=True)
+    url_parser = subparsers.add_parser("url", help="termux-url-opener")
+    url_parser.add_argument("URL", type=str, help="target URL")
+
+    args = parser.parse_args()
+
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
+    termux_url_opener(args.URL)
+
+def main():
+    match os.path.basename(__file__):
+        case "hux":
+            hux()
+        case "termux-url-opener":
+            parser.add_argument("URL", type=str, help="target URL")
+            args = parser.parse_args()
+            logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO)
+            termux_url_opener(args.URL)
+
+if __name__ == "__main__":
+    main()
