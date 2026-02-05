@@ -1,0 +1,17 @@
+control:
+  Package: hux
+  Version: 0.1.0
+  Architecture: all
+  Maintainer: Maksym Hazevych <mhazevych@mailbox.org>
+  Depends: python (>=3.10)
+  Description: |-
+    A multiplexer for Termux Intents and Hooks
+
+installation_prefix: /data/data/com.termux/files/usr
+
+data_files:
+  bin/hux:
+    source: hux
+    set_shebang: "#!/data/data/com.termux/files/usr/bin/env python3"
+    symlink_destinations:
+      - /data/data/com.termux/files/home/bin/termux-url-opener
